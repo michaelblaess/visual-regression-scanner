@@ -74,7 +74,7 @@ class ResetConfirmScreen(ModalScreen[bool]):
 
         with Vertical():
             yield Static(t("reset.title"), id="reset-title")
-            yield Static(msg, id="reset-message")
+            yield Static(msg, id="reset-message", markup=False)
             with Horizontal(classes="button-row"):
                 yield Button(t("reset.btn.delete"), id="btn-reset-confirm", variant="error")
                 yield Button(t("reset.btn.cancel"), id="btn-reset-cancel", variant="default")

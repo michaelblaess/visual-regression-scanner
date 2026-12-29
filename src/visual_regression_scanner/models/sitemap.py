@@ -7,6 +7,10 @@ import xml.etree.ElementTree as ET
 import httpx
 
 from ..i18n import t
+from ..text_safety import is_web_url
+from .cookies import client_cookie_options
+from .fetch import MAX_SITEMAP_BYTES, FetchLimitError, fetch_limited
+from .tls import certificate_message, httpx_verify, is_certificate_error
 
 # Standard-Namespace fuer Sitemaps
 SITEMAP_NS = "http://www.sitemaps.org/schemas/sitemap/0.9"
@@ -20,10 +24,16 @@ class SitemapParser:
         sitemap_url: str,
         url_filter: str = "",
         cookies: list[dict[str, str]] | None = None,
+        proxy: str = "",
+        verify_tls: bool = True,
     ) -> None:
         self.sitemap_url = sitemap_url
         self.url_filter = url_filter
         self.cookies = cookies or []
+        self.proxy = proxy.strip()
+        self.verify_tls = verify_tls
+        # Anzahl der beim Parsen verworfenen Eintraege (kein http(s)).
+        self.rejected_count = 0
 
     async def parse(self) -> list[str]:
         """Laedt die Sitemap und gibt die enthaltenen URLs zurueck.
@@ -35,7 +45,10 @@ class SitemapParser:
             SitemapError: Wenn die Sitemap nicht geladen oder geparst werden kann.
         """
         xml_content = await self._fetch_sitemap()
-        urls = self._parse_xml(xml_content)
+        entries = self._parse_xml(xml_content)
+        # Sonst oeffnet der Browser auch file://-Ziele aus einer fremden Sitemap.
+        urls = [u for u in entries if is_web_url(u)]
+        self.rejected_count = len(entries) - len(urls)
 
         if self.url_filter:
             filter_lower = self.url_filter.lower()
@@ -55,23 +68,23 @@ class SitemapParser:
         max_retries = 3
         last_error = None
 
-        # Cookies fuer httpx aufbereiten: {"name": "x", "value": "y"} -> httpx.Cookies
-        jar = httpx.Cookies()
-        for c in self.cookies:
-            jar.set(c["name"], c["value"])
-
         for attempt in range(max_retries):
             try:
                 async with httpx.AsyncClient(
                     timeout=30.0,
                     follow_redirects=True,
-                    verify=False,
-                    cookies=jar,
+                    verify=httpx_verify(self.verify_tls),
+                    proxy=self.proxy or None,
+                    **client_cookie_options(self.cookies, self.sitemap_url),
                 ) as client:
-                    response = await client.get(self.sitemap_url)
+                    response = await fetch_limited(client, self.sitemap_url, MAX_SITEMAP_BYTES)
                     response.raise_for_status()
                     return response.text
+            except FetchLimitError as e:
+                raise SitemapError(str(e)) from e
             except Exception as e:
+                if is_certificate_error(e):
+                    raise SitemapError(certificate_message(self.sitemap_url, e)) from e
                 last_error = e
                 if attempt < max_retries - 1:
                     import asyncio

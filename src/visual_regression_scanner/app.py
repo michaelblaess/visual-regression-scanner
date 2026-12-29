@@ -7,6 +7,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import shutil
 import time
 from datetime import datetime
@@ -33,6 +34,7 @@ from textual_widgets import (
 
 from . import __author__, __version__, __year__
 from .i18n import current_language, load_locale, t
+from .models.cookies import cookie_host
 from .models.history import History, HistoryEntry
 from .models.robots import RobotsChecker
 from .models.scan_result import ComparisonStatus, ComparisonSummary, ScreenshotResult
@@ -42,6 +44,7 @@ from .services.baseline import BaselineManager
 from .services.comparator import Comparator
 from .services.reporter import Reporter
 from .services.screenshotter import Screenshotter
+from .text_safety import clean_text, markup_t
 from .widgets.diff_detail_view import DiffDetailView
 from .widgets.results_table import ResultsTable
 from .widgets.summary_panel import SummaryPanel
@@ -89,6 +92,7 @@ class VisualRegressionScannerApp(App[None]):
         url_filter: str = "",
         user_agent: str = "",
         cookies: list[dict[str, str]] | None = None,
+        insecure: bool = False,
     ) -> None:
         super().__init__()
 
@@ -134,6 +138,9 @@ class VisualRegressionScannerApp(App[None]):
         self.user_agent = user_agent or self._settings.user_agent
         self.cookies = cookies if cookies else parse_cookies(self._settings.cookies)
         self.proxy_url = self._settings.proxy_url
+        # Bewusst getrennt von den Einstellungen: --insecure gilt nur fuer diesen
+        # Lauf und darf beim Speichern des Dialogs nicht in die Datei geraten.
+        self._insecure = insecure
 
         # Viewport parsen
         parts = self.viewport.split("x")
@@ -160,6 +167,11 @@ class VisualRegressionScannerApp(App[None]):
         self._restore_restored: int = 0
         self._restore_timer: Timer | None = None
         self._spinner_idx: int = 0
+
+    @property
+    def verify_tls(self) -> bool:
+        """True, wenn HTTPS-Zertifikate geprueft werden."""
+        return self._settings.verify_tls and not self._insecure
 
     def _localize_bindings(self) -> None:
         """Uebersetzt die Beschriftungen der eigenen Tastenkuerzel."""
@@ -195,7 +207,7 @@ class VisualRegressionScannerApp(App[None]):
         if entry is None or not entry.url:
             return
         self.sitemap_url = entry.url
-        self._write_log(t("log.from_history", url=entry.url))
+        self._write_log(markup_t("log.from_history", url=entry.url))
         self._load_sitemap()
 
     def action_show_settings(self) -> None:
@@ -293,17 +305,17 @@ class VisualRegressionScannerApp(App[None]):
             name = self.theme or ""
             anzeige = THEME_DISPLAY_NAMES.get(name, name)
             beschriftung = f"{anzeige} ({name})" if anzeige != name else name
-            self._write_log(t("log.theme_active", name=beschriftung))
+            self._write_log(markup_t("log.theme_active", name=beschriftung))
             if self._discarded_theme:
-                self._write_log(t("log.theme_unknown", name=self._discarded_theme))
+                self._write_log(markup_t("log.theme_unknown", name=self._discarded_theme))
                 self._discarded_theme = ""
 
     def on_mount(self) -> None:
         """Initialisierung nach dem Starten."""
-        self._write_log(t("log.version", version=__version__))
+        self._write_log(markup_t("log.version", version=__version__))
         self._log_theme()
         self._write_log(
-            t(
+            markup_t(
                 "log.config",
                 concurrency=self.concurrency,
                 timeout=self.timeout,
@@ -314,12 +326,12 @@ class VisualRegressionScannerApp(App[None]):
         # Last-Hinweis frueh ins Protokoll: ohne Limit haengt die Rate allein
         # davon ab, wie schnell das Ziel antwortet.
         if self.rate_per_minute > 0:
-            self._write_log(t("log.rate_active", rate=self.rate_per_minute))
+            self._write_log(markup_t("log.rate_active", rate=self.rate_per_minute))
         else:
-            self._write_log(t("log.rate_off", concurrency=self.concurrency))
+            self._write_log(markup_t("log.rate_off", concurrency=self.concurrency))
 
         self._ask_disclaimer()
-        self._write_log(t("log.screenshots_dir", path=self.screenshots_dir))
+        self._write_log(markup_t("log.screenshots_dir", path=self.screenshots_dir))
 
         # Focus auf die Tabelle setzen damit Footer-Bindings sofort sichtbar
         try:
@@ -345,7 +357,7 @@ class VisualRegressionScannerApp(App[None]):
         if not url:
             return
         self.sitemap_url = url
-        self._write_log(t("log.sitemap", url=url))
+        self._write_log(markup_t("log.sitemap", url=url))
         self._load_sitemap()
 
     def _get_scan_label(self) -> str:
@@ -410,26 +422,41 @@ class VisualRegressionScannerApp(App[None]):
         Kann sowohl vom initialen _load_sitemap als auch vom Reset
         aufgerufen werden.
         """
-        self._write_log(t("log.loading_sitemap", url=self.sitemap_url))
+        self._write_log(markup_t("log.loading_sitemap", url=self.sitemap_url))
+        if not self.verify_tls:
+            self._write_log(markup_t("log.tls_off"))
 
         try:
-            parser = SitemapParser(self.sitemap_url, url_filter=self.url_filter, cookies=self.cookies)
+            parser = SitemapParser(
+                self.sitemap_url,
+                url_filter=self.url_filter,
+                cookies=self.cookies,
+                proxy=self.proxy_url,
+                verify_tls=self.verify_tls,
+            )
             self._urls = await parser.parse()
         except SitemapError as e:
-            self._write_log(t("log.sitemap_error", error=e))
+            self._write_log(markup_t("log.sitemap_error", error=e))
             self.app.push_screen(_SitemapErrorScreen(t("error.sitemap", error=e)))
             return
         except Exception as e:
-            self._write_log(t("log.unexpected_error", error=e))
+            self._write_log(markup_t("log.unexpected_error", error=e))
             self.app.push_screen(_SitemapErrorScreen(t("error.unexpected", error=e)))
             return
 
+        if parser.rejected_count:
+            self._write_log(markup_t("log.urls_rejected", count=parser.rejected_count))
+
         if not self._urls:
-            self._write_log(t("log.no_urls"))
+            self._write_log(markup_t("log.no_urls"))
             self.notify(t("notify.no_urls_found"), severity="warning")
             return
 
-        self._write_log(t("log.urls_loaded", count=len(self._urls)))
+        self._write_log(markup_t("log.urls_loaded", count=len(self._urls)))
+        host = cookie_host(self.sitemap_url)
+        others = sum(1 for url in self._urls if cookie_host(url) != host)
+        if self.cookies and others:
+            self._write_log(markup_t("log.cookies_other_hosts", host=host, count=others))
 
         History.add(
             HistoryEntry(
@@ -445,20 +472,28 @@ class VisualRegressionScannerApp(App[None]):
         # robots.txt, und wer die Seite ausliefern darf, liefert sie mit aus.
         if self.respect_robots:
             robots = RobotsChecker()
-            await robots.load(self._urls[0], cookies=self.cookies)
+            await robots.load(
+                self._urls[0],
+                cookies=self.cookies,
+                proxy=self.proxy_url,
+                cookie_target=self.sitemap_url,
+                verify_tls=self.verify_tls,
+            )
+            if robots.tls_error:
+                self._write_log(markup_t("log.robots_tls_error", error=robots.tls_error))
             allowed = [url for url in self._urls if robots.is_allowed(url)]
             blocked = len(self._urls) - len(allowed)
             if blocked:
-                self._write_log(t("log.robots_blocked", blocked=blocked, total=len(self._urls)))
+                self._write_log(markup_t("log.robots_blocked", blocked=blocked, total=len(self._urls)))
                 self._urls = allowed
-            else:
-                self._write_log(t("log.robots_ok"))
+            elif not robots.tls_error:
+                self._write_log(markup_t("log.robots_ok"))
             if not self._urls:
-                self._write_log(t("log.robots_all_blocked"))
+                self._write_log(markup_t("log.robots_all_blocked"))
                 self.notify(t("notify.robots_all_blocked"), severity="warning")
                 return
         else:
-            self._write_log(t("log.robots_ignored"))
+            self._write_log(markup_t("log.robots_ignored"))
 
         # Hostname aus erster URL extrahieren fuer Site-Verzeichnis
         self._site_hostname = _extract_hostname(self._urls[0])
@@ -467,13 +502,13 @@ class VisualRegressionScannerApp(App[None]):
         self._current_dir = os.path.join(self._site_dir, "current")
         self._diffs_dir = os.path.join(self._site_dir, "diffs")
 
-        self._write_log(t("log.site_dir", path=self._site_dir))
+        self._write_log(markup_t("log.site_dir", path=self._site_dir))
 
         # Ergebnisse initialisieren
         self._results = [ScreenshotResult(url=url, threshold=self.threshold) for url in self._urls]
 
         # Vorherige Ergebnisse wiederherstellen (in Thread, blockiert nicht die TUI)
-        self._write_log(t("log.checking_previous"))
+        self._write_log(markup_t("log.checking_previous"))
         self._restore_count = 0
         self._restore_total = len(self._urls)
         self._restore_restored = 0
@@ -487,7 +522,7 @@ class VisualRegressionScannerApp(App[None]):
             self._restore_timer = None
 
         if restored > 0:
-            self._write_log(t("log.restored", count=restored))
+            self._write_log(markup_t("log.restored", count=restored))
             # Cache speichern/aktualisieren (falls neu berechnet wurde)
             self._save_results_cache()
 
@@ -659,7 +694,7 @@ class VisualRegressionScannerApp(App[None]):
 
                     key = "log.restore_diff" if result.status == ComparisonStatus.DIFF else "log.restore_ok"
                     log(
-                        t(
+                        markup_t(
                             key,
                             idx=idx + 1,
                             total=len(self._results),
@@ -691,21 +726,25 @@ class VisualRegressionScannerApp(App[None]):
                             if result.status == ComparisonStatus.DIFF
                             else "log.restore_ok_recalc"
                         )
-                        log(t(key, idx=idx + 1, total=len(self._results), pct=diff_pct, url=result.url))
+                        log(markup_t(key, idx=idx + 1, total=len(self._results), pct=diff_pct, url=result.url))
                     except Exception as e:
-                        log(t("log.restore_error", idx=idx + 1, total=len(self._results), url=result.url, error=e))
+                        log(
+                            markup_t(
+                                "log.restore_error", idx=idx + 1, total=len(self._results), url=result.url, error=e
+                            )
+                        )
             elif has_current and not has_baseline:
                 # Nur Current vorhanden, keine Baseline
                 result.status = ComparisonStatus.NEW_BASELINE
                 restored += 1
                 self._restore_restored = restored
-                log(t("log.restore_new", idx=idx + 1, total=len(self._results), url=result.url))
+                log(markup_t("log.restore_new", idx=idx + 1, total=len(self._results), url=result.url))
             elif has_baseline and not has_current:
                 # Nur Baseline vorhanden, kein aktueller Screenshot
                 result.status = ComparisonStatus.PENDING
 
         if cache_hits > 0 or recalculated > 0:
-            log(t("log.cache_stats", hits=cache_hits, recalculated=recalculated))
+            log(markup_t("log.cache_stats", hits=cache_hits, recalculated=recalculated))
 
         return restored
 
@@ -819,7 +858,7 @@ class VisualRegressionScannerApp(App[None]):
 
         # Option B: Aktuelle Screenshots als neue Referenz uebernehmen
         if update_baseline:
-            self._write_log(t("log.updating_baseline"))
+            self._write_log(markup_t("log.updating_baseline"))
             await asyncio.to_thread(self._promote_current_to_baseline)
 
         # Ergebnisse zuruecksetzen (gleiche Objekte behalten!)
@@ -854,6 +893,9 @@ class VisualRegressionScannerApp(App[None]):
             viewport_width=self.viewport_width,
             viewport_height=self.viewport_height,
             full_page=self.full_page,
+            proxy=self.proxy_url,
+            cookie_target=self.sitemap_url,
+            verify_tls=self.verify_tls,
         )
 
         def on_result(result: ScreenshotResult) -> None:
@@ -877,11 +919,11 @@ class VisualRegressionScannerApp(App[None]):
                 on_progress=on_progress,
             )
         except Exception as e:
-            self._write_log(t("notify.scan_error", error=e))
-            self.notify(t("notify.scan_error", error=e), severity="error")
+            self._write_log(markup_t("notify.scan_error", error=e))
+            self.notify(clean_text(t("notify.scan_error", error=e)), severity="error", markup=False)
 
         # Screenshots mit Baselines vergleichen
-        self._write_log(t("log.comparing"))
+        self._write_log(markup_t("log.comparing"))
         baseline_manager = BaselineManager(self._baseline_dir)
         comparator = Comparator(threshold=self.threshold)
 
@@ -910,7 +952,7 @@ class VisualRegressionScannerApp(App[None]):
                     os.remove(result.screenshot_path)
                 result.screenshot_path = ""
 
-                self._write_log(t("log.new_baseline", url=result.url))
+                self._write_log(markup_t("log.new_baseline", url=result.url))
             else:
                 # Baseline vorhanden -> vergleichen
                 result.baseline_path = baseline_path
@@ -929,14 +971,14 @@ class VisualRegressionScannerApp(App[None]):
 
                     if diff_pct > self.threshold:
                         result.status = ComparisonStatus.DIFF
-                        self._write_log(t("log.diff", url=result.url, pct=diff_pct))
+                        self._write_log(markup_t("log.diff", url=result.url, pct=diff_pct))
                     else:
                         result.status = ComparisonStatus.MATCH
-                        self._write_log(t("log.match", url=result.url, pct=diff_pct))
+                        self._write_log(markup_t("log.match", url=result.url, pct=diff_pct))
                 except Exception as e:
                     result.status = ComparisonStatus.ERROR
                     result.error_message = str(e)
-                    self._write_log(t("log.compare_error", url=result.url, error=e))
+                    self._write_log(markup_t("log.compare_error", url=result.url, error=e))
 
             # Live-Update
             self._on_scan_result(result)
@@ -958,9 +1000,9 @@ class VisualRegressionScannerApp(App[None]):
                 failed=summary_data.errors + summary_data.timeouts,
             )
 
-        self._write_log(t("log.scan_done", seconds=duration_ms / 1000))
+        self._write_log(markup_t("log.scan_done", seconds=duration_ms / 1000))
         self._write_log(
-            t(
+            markup_t(
                 "log.scan_summary",
                 matches=summary_data.matches,
                 diffs=summary_data.diffs,
@@ -1098,12 +1140,12 @@ class VisualRegressionScannerApp(App[None]):
         # JSON
         json_path = f"visual-regression-report_{timestamp}.json"
         saved_json = Reporter.save_json(self._results, summary, json_path)
-        self._write_log(t("log.json_report", path=saved_json))
+        self._write_log(markup_t("log.json_report", path=saved_json))
 
         # HTML
         html_path = f"visual-regression-report_{timestamp}.html"
         saved_html = Reporter.save_html(self._results, summary, html_path)
-        self._write_log(t("log.html_report", path=saved_html))
+        self._write_log(markup_t("log.html_report", path=saved_html))
 
         self.notify(t("notify.reports_saved", json=json_path, html=html_path))
 
@@ -1115,11 +1157,11 @@ class VisualRegressionScannerApp(App[None]):
         """
         if self.output_json:
             path = Reporter.save_json(self._results, summary, self.output_json)
-            self._write_log(t("log.json_report", path=path))
+            self._write_log(markup_t("log.json_report", path=path))
 
         if self.output_html:
             path = Reporter.save_html(self._results, summary, self.output_html)
-            self._write_log(t("log.html_report", path=path))
+            self._write_log(markup_t("log.html_report", path=path))
 
     def action_reset_site(self) -> None:
         """Zeigt den Bestaetigungsdialog fuer den Reset an."""
@@ -1164,9 +1206,9 @@ class VisualRegressionScannerApp(App[None]):
                     count = len(os.listdir(sub_dir))
                     shutil.rmtree(sub_dir)
                     deleted_files += count
-                    self._write_log(t("log.reset_deleted_dir", path=sub_dir, count=count))
+                    self._write_log(markup_t("log.reset_deleted_dir", path=sub_dir, count=count))
                 except Exception as e:
-                    self._write_log(t("log.reset_delete_error", path=sub_dir, error=e))
+                    self._write_log(markup_t("log.reset_delete_error", path=sub_dir, error=e))
 
         # Cache-Datei loeschen
         cache_path = os.path.join(self._site_dir, self.RESULTS_CACHE_FILE)
@@ -1177,7 +1219,7 @@ class VisualRegressionScannerApp(App[None]):
             except Exception:
                 pass
 
-        self._write_log(t("log.reset_summary", count=deleted_files, host=self._site_hostname))
+        self._write_log(markup_t("log.reset_summary", count=deleted_files, host=self._site_hostname))
 
         # Ergebnisse zuruecksetzen
         self._results.clear()
@@ -1198,7 +1240,7 @@ class VisualRegressionScannerApp(App[None]):
         log_widget.clear()
         self._log_lines.clear()
 
-        self._write_log(t("log.reset_done"))
+        self._write_log(markup_t("log.reset_done"))
         self.notify(t("notify.reset_done", count=deleted_files))
 
         # Sitemap neu laden
@@ -1231,7 +1273,7 @@ class VisualRegressionScannerApp(App[None]):
         path = open_comparison_view(result)
 
         if path:
-            self._write_log(t("log.images_opened", url=result.url))
+            self._write_log(markup_t("log.images_opened", url=result.url))
         else:
             self.notify(t("notify.no_images"), severity="warning")
 
@@ -1331,8 +1373,9 @@ def _extract_hostname(url: str) -> str:
     """
     parsed = urlparse(url)
     hostname = parsed.hostname or "unknown"
-    # Sonderzeichen entfernen die in Verzeichnisnamen problematisch sind
-    return hostname.replace(":", "_").replace("/", "_")
+    # Der Name stammt aus der Sitemap: ".." oder ein Backslash duerfte sonst aus
+    # dem Screenshot-Verzeichnis hinausfuehren, und der Reset loescht dort.
+    return re.sub(r"[^\w.-]", "_", hostname).strip(".") or "unknown"
 
 
 class _SitemapErrorScreen(ModalScreen[None]):
@@ -1391,7 +1434,7 @@ class _SitemapErrorScreen(ModalScreen[None]):
 
         with Vertical():
             yield Static(t("error.title"), id="error-title")
-            yield Static(self._message, id="error-message")
+            yield Static(clean_text(self._message), id="error-message", markup=False)
             yield Static(t("error.footer"), id="error-footer")
 
     def action_close(self) -> None:

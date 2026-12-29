@@ -9,13 +9,15 @@ import os
 import time
 from collections.abc import Callable
 from typing import Any, cast
-from urllib.parse import urlparse
 
 import httpx
 from playwright.async_api import Browser, Page, Playwright, async_playwright
 
-from ..i18n import t
+from ..models.cookies import browser_cookies
 from ..models.scan_result import ComparisonStatus, ScreenshotResult
+from ..models.tls import certificate_message, httpx_verify, is_certificate_error
+from ..text_safety import clean_text, markup_t
+from .chromium import launch_browser
 from .rate_limit import RateLimiter
 
 
@@ -47,12 +49,19 @@ class Screenshotter:
         viewport_height: int = 1080,
         full_page: bool = True,
         rate_per_minute: int = 60,
+        proxy: str = "",
+        cookie_target: str = "",
+        verify_tls: bool = True,
     ) -> None:
         self.concurrency = concurrency
         self.timeout = timeout
         self.headless = headless
         self.user_agent = user_agent or self.DEFAULT_USER_AGENT
         self.cookies = cookies or []
+        # Vom Anwender eingegebene URL - nur deren Host bekommt die Cookies.
+        self.cookie_target = cookie_target
+        self.proxy = proxy.strip()
+        self.verify_tls = verify_tls
         self.viewport_width = viewport_width
         self.viewport_height = viewport_height
         self.full_page = full_page
@@ -99,7 +108,7 @@ class Screenshotter:
                 on_log(msg)
 
         log(
-            t(
+            markup_t(
                 "shot.start",
                 total=total,
                 concurrency=self.concurrency,
@@ -112,7 +121,7 @@ class Screenshotter:
         try:
             self._playwright = await async_playwright().start()
             self._browser = await self._launch_browser()
-            log(t("shot.browser_started"))
+            log(markup_t("shot.browser_started"))
 
             async def capture_with_semaphore(result: ScreenshotResult, index: int) -> None:
                 nonlocal completed
@@ -129,7 +138,7 @@ class Screenshotter:
                     if on_result:
                         on_result(result)
 
-                    log(t("shot.capture", index=index + 1, total=total, url=result.url))
+                    log(markup_t("shot.capture", index=index + 1, total=total, url=result.url))
                     await self._capture_single_page(result, output_dir, log)
                     completed += 1
 
@@ -139,16 +148,16 @@ class Screenshotter:
                         on_progress(completed, total)
 
                     status_text = result.status_icon
-                    log(t("shot.done", status=status_text, url=result.url, seconds=result.load_time_ms / 1000))
+                    log(markup_t("shot.done", status=status_text, url=result.url, seconds=result.load_time_ms / 1000))
 
             tasks = [capture_with_semaphore(result, idx) for idx, result in enumerate(results)]
             await asyncio.gather(*tasks, return_exceptions=True)
 
         except Exception as e:
-            log(t("shot.critical", error=e))
+            log(markup_t("shot.critical", error=e))
         finally:
             await self._cleanup()
-            log(t("shot.browser_closed"))
+            log(markup_t("shot.browser_closed"))
 
         return results
 
@@ -171,12 +180,19 @@ class Screenshotter:
                 return
             except Exception as e:
                 result.retry_count = attempt + 1
-                error_msg = str(e)
+                error_msg = clean_text(e)
+
+                if is_certificate_error(e):
+                    # Ein weiterer Versuch aendert daran nichts
+                    result.status = ComparisonStatus.ERROR
+                    result.error_message = certificate_message(result.url, e)
+                    log(markup_t("shot.rejected", error=result.error_message))
+                    return
 
                 if attempt < self.MAX_RETRIES - 1:
                     wait_time = self.BACKOFF_BASE_SECONDS * (2**attempt)
                     log(
-                        t(
+                        markup_t(
                             "shot.retry",
                             attempt=attempt + 1,
                             max=self.MAX_RETRIES,
@@ -188,18 +204,18 @@ class Screenshotter:
 
                     # Netzwerk-Check vor Retry
                     if not await self._check_network():
-                        log(t("shot.wait_network"))
+                        log(markup_t("shot.wait_network"))
                         await self._wait_for_network(max_wait=wait_time * 2)
 
                     await asyncio.sleep(wait_time)
 
                     # Browser-Recovery falls noetig
                     if not self._browser or not self._browser.is_connected():
-                        log(t("shot.browser_recovery"))
+                        log(markup_t("shot.browser_recovery"))
                         try:
                             self._browser = await self._launch_browser()
                         except Exception as browser_err:
-                            log(t("shot.browser_recovery_failed", error=browser_err))
+                            log(markup_t("shot.browser_recovery_failed", error=browser_err))
                 else:
                     # Letzter Versuch fehlgeschlagen
                     if "timeout" in error_msg.lower():
@@ -207,7 +223,7 @@ class Screenshotter:
                     else:
                         result.status = ComparisonStatus.ERROR
                     result.error_message = error_msg
-                    log(t("shot.failed", max=self.MAX_RETRIES, error=error_msg))
+                    log(markup_t("shot.failed", max=self.MAX_RETRIES, error=error_msg))
 
     async def _do_capture_page(
         self,
@@ -226,7 +242,7 @@ class Screenshotter:
             raise RuntimeError("Browser nicht verbunden")
 
         context = await self._browser.new_context(
-            ignore_https_errors=True,
+            ignore_https_errors=not self.verify_tls,
             java_script_enabled=True,
             user_agent=self.user_agent,
             viewport={"width": self.viewport_width, "height": self.viewport_height},
@@ -234,17 +250,7 @@ class Screenshotter:
 
         # Custom Cookies setzen (z.B. Auth-Cookies fuer Test-Umgebungen)
         if self.cookies:
-            parsed = urlparse(result.url)
-            domain = parsed.hostname or ""
-            cookie_list = [
-                {
-                    "name": c["name"],
-                    "value": c["value"],
-                    "domain": domain,
-                    "path": "/",
-                }
-                for c in self.cookies
-            ]
+            cookie_list = browser_cookies(self.cookies, self.cookie_target, result.url)
             await context.add_cookies(cast("Any", cookie_list))
 
         page = await context.new_page()
@@ -325,7 +331,7 @@ class Screenshotter:
                 return null;
             }""")
             if consent_result:
-                log(t("shot.consent_accepted", result=consent_result))
+                log(markup_t("shot.consent_accepted", result=consent_result))
                 await page.wait_for_timeout(2000)
                 # Banner verstecken als Sicherheit
                 await self._hide_consent_banners(page)
@@ -365,7 +371,7 @@ class Screenshotter:
                 button = page.locator(selector).first
                 if await button.is_visible(timeout=500):
                     await button.click(timeout=2000)
-                    log(t("shot.consent_clicked", selector=selector))
+                    log(markup_t("shot.consent_clicked", selector=selector))
                     clicked = True
                     break
             except Exception:
@@ -485,13 +491,13 @@ class Screenshotter:
             }""")
 
             if loaded and loaded.get("total", 0) > 0:
-                log(t("shot.images_loaded", loaded=loaded["loaded"], total=loaded["total"]))
+                log(markup_t("shot.images_loaded", loaded=loaded["loaded"], total=loaded["total"]))
 
             # Zusaetzliche Wartezeit damit spaet geladene Bilder fertig rendern
             await page.wait_for_timeout(1000)
 
         except Exception as e:
-            log(t("shot.lazy_check_failed", error=e))
+            log(markup_t("shot.lazy_check_failed", error=e))
 
     async def _launch_browser(self) -> Browser:
         """Startet den Chromium-Browser.
@@ -501,15 +507,7 @@ class Screenshotter:
         """
         if self._playwright is None:  # pragma: no cover - Aufrufreihenfolge
             raise RuntimeError("Playwright wurde nicht gestartet")
-        browser: Browser = await self._playwright.chromium.launch(
-            headless=self.headless,
-            args=[
-                "--disable-gpu",
-                "--disable-dev-shm-usage",
-                "--no-sandbox",
-            ],
-        )
-        return browser
+        return await launch_browser(self._playwright, headless=self.headless, proxy=self.proxy)
 
     async def _check_network(self) -> bool:
         """Prueft ob das Netzwerk erreichbar ist.
@@ -518,11 +516,14 @@ class Screenshotter:
             True wenn Netzwerk verfuegbar.
         """
         try:
-            async with httpx.AsyncClient(timeout=5.0, verify=False) as client:
+            async with httpx.AsyncClient(
+                timeout=5.0, verify=httpx_verify(self.verify_tls), proxy=self.proxy or None
+            ) as client:
                 response = await client.head("https://www.google.com")
                 return response.status_code < 500
-        except Exception:
-            return False
+        except Exception as e:
+            # Ein abgelehntes Zertifikat beweist, dass jemand geantwortet hat
+            return is_certificate_error(e)
 
     async def _wait_for_network(self, max_wait: int = 60) -> None:
         """Wartet bis das Netzwerk wieder verfuegbar ist.

@@ -118,7 +118,8 @@ visual-regression-scanner https://example.com/sitemap.xml --cookie auth=token123
 | `--no-full-page` | `false` | Screenshot only the visible area |
 | `--filter TEXT` | - | Only URLs containing TEXT |
 | `--user-agent UA` | Chrome 131 | Custom user agent |
-| `--cookie NAME=VALUE` | - | Set cookie (can be used multiple times) |
+| `--cookie NAME=VALUE` | - | Set cookie (can be used multiple times). Only sent to the host of the entered URL |
+| `--insecure` | false | Do not verify HTTPS certificates in this run (not saved). Permanently: Settings > Network |
 
 ### Settings
 

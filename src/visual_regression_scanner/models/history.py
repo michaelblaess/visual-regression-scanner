@@ -14,6 +14,7 @@ from datetime import datetime
 from pathlib import Path
 
 from ..i18n import t
+from .settings import write_private_text
 
 logger = logging.getLogger(__name__)
 
@@ -140,7 +141,7 @@ class History:
         """Schreibt den Verlauf, gekuerzt auf die juengsten Eintraege."""
         HISTORY_DIR.mkdir(parents=True, exist_ok=True)
         payload = [entry.to_dict() for entry in entries[:MAX_ENTRIES]]
-        HISTORY_FILE.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+        write_private_text(HISTORY_FILE, json.dumps(payload, indent=2, ensure_ascii=False))
 
     @staticmethod
     def add(entry: HistoryEntry) -> None:

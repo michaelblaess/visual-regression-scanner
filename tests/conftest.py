@@ -12,7 +12,9 @@ from pathlib import Path
 
 import pytest
 
+from visual_regression_scanner import app as app_module
 from visual_regression_scanner import i18n
+from visual_regression_scanner.models import history as history_module
 from visual_regression_scanner.models import settings as settings_module
 
 
@@ -22,6 +24,9 @@ def _isolated_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     path = tmp_path / "settings.json"
     monkeypatch.setattr(settings_module, "SETTINGS_DIR", tmp_path)
     monkeypatch.setattr(settings_module, "SETTINGS_FILE", path)
+    monkeypatch.setattr(app_module, "SETTINGS_FILE", path)
+    monkeypatch.setattr(history_module, "HISTORY_DIR", tmp_path)
+    monkeypatch.setattr(history_module, "HISTORY_FILE", tmp_path / "history.json")
     return path
 
 

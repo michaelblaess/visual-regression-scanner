@@ -128,6 +128,14 @@ class ScannerSettingsScreen(BaseSettingsScreen):  # type: ignore[misc]
                     id="set-proxy",
                 )
             with Horizontal(classes="settings-row"):
+                yield Label(t("settings.tls"))
+                yield Checkbox(
+                    t("settings.tls_check"),
+                    value=bool(self._settings.get("verify_tls", True)),
+                    id="set-verify-tls",
+                )
+            yield Static(t("settings.tls_hint"), classes="hint")
+            with Horizontal(classes="settings-row"):
                 yield Label(t("settings.user_agent"))
                 yield Input(
                     value=str(self._settings.get("user_agent", "")),
@@ -189,6 +197,7 @@ class ScannerSettingsScreen(BaseSettingsScreen):  # type: ignore[misc]
         settings["no_headless"] = self.query_one("#set-no-headless", Checkbox).value
         settings["graphics_preview"] = self.query_one("#set-graphics", Checkbox).value
         settings["proxy_url"] = self.query_one("#set-proxy", Input).value.strip()
+        settings["verify_tls"] = self.query_one("#set-verify-tls", Checkbox).value
         settings["user_agent"] = self.query_one("#set-user-agent", Input).value.strip()
         settings["cookies"] = self.query_one("#set-cookies", Input).value.strip()
 

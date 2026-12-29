@@ -152,7 +152,7 @@ class ResultsTable(Vertical):
             table.add_row(
                 str(idx + 1),
                 status_text,
-                result.url,
+                Text(result.url),
                 http_code_str,
                 time_str,
                 diff_text,

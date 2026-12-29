@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -19,6 +20,20 @@ logger = logging.getLogger(__name__)
 
 SETTINGS_DIR = Path.home() / ".visual-regression-scanner"
 SETTINGS_FILE = SETTINGS_DIR / "settings.json"
+
+
+def write_private_text(path: Path, text: str) -> None:
+    """Schreibt eine Datei, die unter POSIX nur der Eigentuemer lesen darf.
+
+    Args:
+        path: Zieldatei, das Verzeichnis muss existieren.
+        text: Inhalt (UTF-8).
+    """
+    if os.name == "posix":
+        # Rechte VOR dem Schreiben setzen, auch bei einer Datei aus dem Bestand
+        path.touch(mode=0o600)
+        path.chmod(0o600)
+    path.write_text(text, encoding="utf-8")
 
 
 @dataclass
@@ -54,6 +69,8 @@ class Settings:
             Rohform "name=wert, name2=wert2".
         proxy_url:
             Optionaler Unternehmens-Proxy fuer httpx und den Browser.
+        verify_tls:
+            HTTPS-Zertifikate pruefen (httpx und Browser).
     """
 
     theme: str = "textual-dark"
@@ -75,6 +92,7 @@ class Settings:
     user_agent: str = ""
     cookies: str = ""
     proxy_url: str = ""
+    verify_tls: bool = True
 
     def to_dict(self) -> dict[str, object]:
         """Wandelt die Einstellungen in ein Dictionary fuer die JSON-Datei."""
@@ -94,12 +112,13 @@ class Settings:
             "user_agent": self.user_agent,
             "cookies": self.cookies,
             "proxy_url": self.proxy_url,
+            "verify_tls": self.verify_tls,
         }
 
     def save(self) -> None:
         """Schreibt die Einstellungen in die JSON-Datei."""
         SETTINGS_DIR.mkdir(parents=True, exist_ok=True)
-        SETTINGS_FILE.write_text(json.dumps(self.to_dict(), indent=2, ensure_ascii=False), encoding="utf-8")
+        write_private_text(SETTINGS_FILE, json.dumps(self.to_dict(), indent=2, ensure_ascii=False))
 
     @classmethod
     def load(cls) -> Settings:
@@ -126,6 +145,8 @@ class Settings:
         settings.user_agent = str(data.get("user_agent", settings.user_agent))
         settings.cookies = str(data.get("cookies", settings.cookies))
         settings.proxy_url = str(data.get("proxy_url", settings.proxy_url))
+        # Nur ein ausdrueckliches false schaltet ab, kein null oder ""
+        settings.verify_tls = data.get("verify_tls", True) is not False
         settings.full_page = bool(data.get("full_page", settings.full_page))
         settings.rate_limit_enabled = bool(data.get("rate_limit_enabled", settings.rate_limit_enabled))
         settings.respect_robots = bool(data.get("respect_robots", settings.respect_robots))

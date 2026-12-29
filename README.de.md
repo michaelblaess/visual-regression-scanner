@@ -118,7 +118,8 @@ visual-regression-scanner https://example.com/sitemap.xml --cookie auth=token123
 | `--no-full-page` | `false` | Nur sichtbaren Bereich screenshotten |
 | `--filter TEXT` | - | Nur URLs die TEXT enthalten |
 | `--user-agent UA` | Chrome 131 | Custom User-Agent |
-| `--cookie NAME=VALUE` | - | Cookie setzen (mehrfach möglich) |
+| `--cookie NAME=VALUE` | - | Cookie setzen (mehrfach möglich). Geht nur an den Host der eingegebenen URL |
+| `--insecure` | false | HTTPS-Zertifikate in diesem Lauf nicht prüfen (wird nicht gespeichert). Dauerhaft: Einstellungen > Netzwerk |
 
 ### Einstellungen
 

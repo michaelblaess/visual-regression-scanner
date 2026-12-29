@@ -62,7 +62,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--full-page",
         action="store_true",
-        default=True,
+        default=False,
         help=t("cli.help.full_page"),
     )
     parser.add_argument(
@@ -144,6 +144,12 @@ def _build_parser() -> argparse.ArgumentParser:
         metavar="NAME=VALUE",
         help=t("cli.help.cookie"),
     )
+    parser.add_argument(
+        "--insecure",
+        action="store_true",
+        default=False,
+        help=t("cli.help.insecure"),
+    )
 
     return parser
 
@@ -196,6 +202,7 @@ def main() -> None:
             url_filter=args.filter,
             user_agent=args.user_agent,
             cookies=cookies,
+            insecure=args.insecure,
             rate_per_minute=args.rate_limit,
             respect_robots=False if args.ignore_robots else None,
         )

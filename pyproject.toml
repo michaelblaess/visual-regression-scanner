@@ -27,7 +27,8 @@ dependencies = [
     "httpx>=0.25",
     "Pillow>=10.0",
     "textual-themes[textual]>=0.15.1",
-    "textual-widgets>=0.32.1",
+    "textual-widgets>=0.32.3",
+    "truststore>=0.10",
     "textual-slider>=0.2.0",
     "textual-image[textual]>=0.12.0",
 ]
@@ -41,6 +42,7 @@ dev = [
     "mypy>=1.8",
     "poethepoet>=0.29",
     "ruff>=0.3",
+    "trustme>=1.2",
 ]
 
 [project.urls]

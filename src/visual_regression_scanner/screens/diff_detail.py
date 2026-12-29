@@ -66,7 +66,7 @@ class DiffDetailScreen(ModalScreen[None]):
     def compose(self) -> ComposeResult:
         """Erstellt das Modal-Layout."""
         with Vertical():
-            yield Static(t("diffscreen.title", url=self._result.url), id="detail-title")
+            yield Static(t("diffscreen.title", url=self._result.url), id="detail-title", markup=False)
             yield Static(self._build_content(), id="detail-content")
             yield Static(t("diffscreen.footer"), id="detail-footer")
 

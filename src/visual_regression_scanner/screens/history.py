@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from rich.text import Text
 from textual import on
 from textual.app import ComposeResult
 from textual.binding import Binding
@@ -11,6 +12,7 @@ from textual.widgets import Button, DataTable, Static
 
 from ..i18n import t
 from ..models.history import History, HistoryEntry
+from ..text_safety import clean_text
 
 
 class HistoryScreen(ModalScreen[HistoryEntry | None]):
@@ -84,7 +86,7 @@ class HistoryScreen(ModalScreen[HistoryEntry | None]):
         )
         for entry in self._entries:
             table.add_row(
-                entry.url,
+                Text(clean_text(entry.url)),
                 entry.display_time,
                 entry.viewport or "-",
                 entry.display_result,
