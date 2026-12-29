@@ -74,7 +74,7 @@ class Settings:
     """
 
     theme: str = "textual-dark"
-    language: str = field(default_factory=detect_language)
+    language: str = field(default_factory=lambda: detect_language())
     threshold: float = 0.1
     viewport: str = "1920x1080"
     full_page: bool = True

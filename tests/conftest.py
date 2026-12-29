@@ -31,10 +31,11 @@ def _isolated_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 @pytest.fixture(autouse=True)
-def _german_locale() -> None:
+def _german_locale(monkeypatch: pytest.MonkeyPatch) -> None:
     """Setzt fuer jeden Test die deutsche Sprachdatei.
 
     Ohne das haengen Texte an der Systemsprache des Rechners, auf dem die Tests
     gerade laufen - und die Erwartungen in den Tests waeren nicht mehr stabil.
     """
+    monkeypatch.setattr(settings_module, "detect_language", lambda: "de")
     i18n.load_locale("de")
