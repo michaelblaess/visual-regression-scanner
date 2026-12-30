@@ -304,8 +304,8 @@ screenshots/
 ## Creating a Release
 
 ```bash
-git tag v1.7.1
-git push origin v1.7.1
+git tag v1.7.2
+git push origin v1.7.2
 ```
 
 Push the tag explicitly: `git push --follow-tags` leaves lightweight tags behind, and the
