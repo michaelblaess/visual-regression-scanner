@@ -20,7 +20,7 @@ from ..i18n import t
 from ..models.settings import SETTINGS_FILE
 
 
-class ScannerSettingsScreen(BaseSettingsScreen):  # type: ignore[misc]
+class ScannerSettingsScreen(BaseSettingsScreen):
     """Einstellungen: Aufnahme, Netzwerk - plus Sprache und Speicherort von der Basis."""
 
     DEFAULT_CSS = """
