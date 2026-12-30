@@ -412,8 +412,9 @@ class VisualRegressionScannerApp(App[None]):
         """Laedt die Sitemap beim Start (Wrapper fuer @work-Dekorator)."""
         await self._do_load_sitemap()
 
-        # Auto-Scan starten wenn CLI-Reports angefordert (ohne Dialog)
-        if self.output_json or self.output_html:
+        # Auto-Scan starten wenn CLI-Reports angefordert (ohne Dialog). Ohne
+        # geladene Seiten gibt es keinen Ordner, der Fehlerdialog bleibt stehen.
+        if self._results and (self.output_json or self.output_html):
             self._do_start_scan(update_baseline=False)
 
     async def _do_load_sitemap(self) -> None:
