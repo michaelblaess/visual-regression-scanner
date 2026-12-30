@@ -306,8 +306,8 @@ screenshots/
 ## Release erstellen
 
 ```bash
-git tag v1.7.0
-git push origin v1.7.0
+git tag v1.7.1
+git push origin v1.7.1
 ```
 
 Den Tag ausdrücklich pushen: `git push --follow-tags` lässt Lightweight-Tags liegen, der
